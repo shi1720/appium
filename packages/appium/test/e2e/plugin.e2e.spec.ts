@@ -5,7 +5,7 @@ import {httpGet, httpPost} from '@appium/driver-test-support';
 import {fs, tempDir} from '@appium/support';
 import type {AppiumServer} from '@appium/types';
 import type {ParsedArgs} from 'appium/types/index.js';
-import {sleep} from 'asyncbox';
+import {sleep, waitForCondition} from 'asyncbox';
 import type {Browser} from 'webdriverio';
 import {remote as wdio} from 'webdriverio';
 
@@ -223,26 +223,23 @@ describe('FakePlugin w/ FakeDriver via HTTP', function () {
       });
 
       it('should handle unexpected driver shutdown', async function () {
+        const shutdownUrl = `http://${TEST_HOST}:${port}/unexpected`;
+        assert.ok(!(await httpGet(shutdownUrl)).data);
+
         const newOpts = {...wdOpts};
         newOpts.capabilities = {
           ...newOpts.capabilities,
           'appium:newCommandTimeout': 1,
         };
         const driver = await wdio(newOpts as any);
-        let shutdownErr: Error | undefined;
-        try {
-          let res = await httpGet(`http://${TEST_HOST}:${port}/unexpected`);
-          assert.ok(!res.data);
-          await sleep(1500);
-          res = await httpGet(`http://${TEST_HOST}:${port}/unexpected`);
-          assert.match(res.data, /Session ended/);
-          assert.match(res.data, /timeout/);
-          await driver.deleteSession();
-        } catch (e) {
-          shutdownErr = e instanceof Error ? e : new Error(String(e));
-        }
-        assert.ok(shutdownErr);
-        assert.match(shutdownErr!.message, /either terminated or not started/);
+        const message = await waitForCondition(async () => (await httpGet<string | null>(shutdownUrl)).data, {
+          waitMs: 5000,
+          intervalMs: 100,
+          error: 'Plugin did not report the session timeout',
+        });
+        assert.ok(message);
+        assert.match(message, /Session ended.*timeout/i);
+        await assert.rejects(() => driver.deleteSession(), /either terminated or not started/);
       });
     });
   }
